@@ -191,6 +191,8 @@ async function handleMessage(message, tabId) {
     case 'AI_ANALYZE_SECTION':
     case 'AI_GENERATE_ACTIVITY':
     case 'AI_EVALUATE_ANSWER':
+    case 'AI_SELECT_LISTENING_WINDOW':
+    case 'AI_EVALUATE_LISTENING_ANSWER':
     case 'AI_EXPLAIN_CONCEPT':
     case 'AI_TUTOR_FOLLOW_UP':
     case 'AI_SYNTHESIZE_MILESTONE_TITLE':

@@ -24,6 +24,7 @@ export function DedicatedBar({
   onSelectSub2 = () => {},
   onToggleVocab = () => {},
   onManualTrigger = () => {},
+  onListeningPractice = () => {},
   onOpenDashboard = () => {},
   onOpenSettings = () => {},
   onOverrideClassification = () => {},
@@ -233,6 +234,18 @@ export function DedicatedBar({
           }}
         >
           ⚡ Quiz Now
+        </button>
+
+        <button
+          class="yt-learn-icon-btn yt-learn-listening-btn"
+          id="yt-learn-listening-btn"
+          title="Practice listening and transcribe a short AI-selected audio clip"
+          onClick=${(e) => {
+            if (e && e.stopPropagation) e.stopPropagation();
+            onListeningPractice();
+          }}
+        >
+          🎧 Listen & Write
         </button>
 
         <button

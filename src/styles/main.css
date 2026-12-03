@@ -535,6 +535,105 @@
   line-height: 1.5;
 }
 
+.yt-learn-listening-card {
+  width: 100%;
+  max-height: min(82vh, 760px);
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+.yt-learn-listening-card .yt-learn-card-body {
+  gap: 13px;
+}
+
+.yt-learn-listening-meta,
+.yt-learn-listening-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.yt-learn-listening-meta {
+  justify-content: space-between;
+  color: var(--yt-learn-muted);
+  font-size: 11.5px;
+}
+
+.yt-learn-listening-instruction,
+.yt-learn-listening-reason,
+.yt-learn-listening-feedback {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.yt-learn-listening-instruction {
+  color: var(--yt-learn-text);
+}
+
+.yt-learn-listening-reason {
+  color: var(--yt-learn-muted);
+  font-size: 12px;
+}
+
+.yt-learn-listening-label {
+  color: var(--yt-learn-text);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.yt-learn-listening-answer {
+  min-height: 112px;
+}
+
+.yt-learn-listening-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--yt-learn-muted);
+}
+
+.yt-learn-listening-score-number {
+  color: #7dd3fc;
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 800;
+}
+
+.yt-learn-listening-review,
+.yt-learn-listening-transcript {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+}
+
+.yt-learn-listening-review.is-missed {
+  background: rgba(234, 179, 8, 0.09);
+  border-color: rgba(234, 179, 8, 0.25);
+}
+
+.yt-learn-listening-transcript {
+  background: rgba(30, 41, 59, 0.76);
+  border-color: var(--yt-learn-border);
+}
+
+.yt-learn-listening-review h3,
+.yt-learn-listening-transcript h3 {
+  margin: 0 0 5px;
+  color: var(--yt-learn-text);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.yt-learn-listening-review p,
+.yt-learn-listening-transcript p {
+  margin: 0;
+  color: #e2e8f0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 .yt-learn-concept-title {
   font-size: 16px;
   font-weight: 700;

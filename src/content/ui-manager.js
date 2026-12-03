@@ -29,6 +29,7 @@ import { html, mountComponent } from './components/render-helper.js';
 import { DedicatedBar } from './components/DedicatedBar.js';
 import { VocabularyDrawer } from './components/VocabularyDrawer.js';
 import { ActivityOverlay } from './components/ActivityOverlay.js';
+import { ListeningPracticeOverlay } from './components/ListeningPracticeOverlay.js';
 import { SettingsDrawer } from './components/SettingsDrawer.js';
 import { DashboardDrawer } from './components/DashboardDrawer.js';
 import { DualSubtitles } from './components/DualSubtitles.js';
@@ -44,6 +45,7 @@ export class UIManager {
    * @param {(newSettings: object) => Promise<void>} callbacks.onSaveSettings
    * @param {() => Promise<object>} callbacks.onLoadDashboardData
    * @param {() => void} callbacks.onManualTriggerActivity
+   * @param {() => void} callbacks.onStartListeningPractice
    * @param {(breakpoint: object) => void} [callbacks.onTimelineMarkerClick]
    * @param {(forceEnable: boolean) => void} [callbacks.onOverrideClassification]
    */
@@ -59,6 +61,7 @@ export class UIManager {
     this.activePanel = null;
     this.activeActivityId = null;
     this.activeActivity = null;
+    this.listeningPanelRevision = 0;
     this.dualSubtitlesContainer = null;
     this.availableTracks = [];
     this.translationLanguages = [];
@@ -319,6 +322,9 @@ export class UIManager {
       onManualTrigger=${() => {
         this.callbacks.onManualTriggerActivity();
       }}
+      onListeningPractice=${() => {
+        this.callbacks.onStartListeningPractice();
+      }}
       onOpenDashboard=${() => {
         if (this.activePanel === 'dashboard') {
           this.closeOverlay();
@@ -433,6 +439,10 @@ export class UIManager {
 
       this.barContainer.querySelector?.('#yt-learn-now-btn')?.addEventListener?.('click', () => {
         this.callbacks.onManualTriggerActivity();
+      });
+
+      this.barContainer.querySelector?.('#yt-learn-listening-btn')?.addEventListener?.('click', () => {
+        this.callbacks.onStartListeningPractice();
       });
 
       this.barContainer.querySelector?.('#yt-learn-dashboard-btn')?.addEventListener?.('click', () => {
@@ -811,6 +821,30 @@ export class UIManager {
         this.closeOverlay();
         this.callbacks.onContinueWatching(activity);
       }}
+    />`;
+
+    mountComponent(vnode, this.rootContainer);
+  }
+
+  showListeningPractice({ exercise = null, isSelecting = false, error = '' } = {}) {
+    this.ensureOverlayHost();
+    this.activePanel = 'listening-practice';
+    const revision = ++this.listeningPanelRevision;
+
+    const vnode = html`<${ListeningPracticeOverlay}
+      key=${revision}
+      exercise=${exercise}
+      isSelecting=${isSelecting}
+      error=${error}
+      onPlayWindow=${(selected) => this.callbacks.onPlayListeningWindow(selected)}
+      onStopPlayback=${() => this.callbacks.onStopListeningPlayback()}
+      onEvaluateAnswer=${(selected, answer) => this.callbacks.onEvaluateListeningAnswer(selected, answer)}
+      onContinue=${() => {
+        this.closeOverlay();
+        this.callbacks.onContinueListeningPractice();
+      }}
+      onPickAnother=${() => this.callbacks.onStartListeningPractice()}
+      onRetry=${() => this.callbacks.onStartListeningPractice()}
     />`;
 
     mountComponent(vnode, this.rootContainer);

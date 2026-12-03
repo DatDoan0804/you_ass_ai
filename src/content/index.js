@@ -26,6 +26,7 @@ import { historyManager } from '../learning/history-manager.js';
 import { ContentAnalyzer } from '../ai/content-analyzer.js';
 import { ActivityGenerator } from '../ai/activity-generator.js';
 import { AnswerEvaluator } from '../ai/answer-evaluator.js';
+import { ListeningPractice } from '../ai/listening-practice.js';
 import { PromptBuilder } from '../ai/prompt-builder.js';
 import { buildVocabularyPrompt, parseVocabularyResponse } from '../ai/vocabulary-analyzer.js';
 import { SubtitleManager } from './subtitle-manager.js';
@@ -296,6 +297,7 @@ export class YouTubeLearningAssistantApp {
     this._isFetchingSecondary = false;
     this._lastSecondaryFetchAttempt = 0;
     this._lateCaptionRetrySessions = new Set();
+    this._listeningPracticeRequestId = 0;
 
     this.videoController = new VideoController({
       onVideoChanged: this.handleVideoChanged.bind(this),
@@ -313,6 +315,7 @@ export class YouTubeLearningAssistantApp {
     this.contentAnalyzer = new ContentAnalyzer(this.requestHandler);
     this.activityGenerator = new ActivityGenerator(this.requestHandler);
     this.answerEvaluator = new AnswerEvaluator(this.requestHandler);
+    this.listeningPractice = new ListeningPractice(this.requestHandler);
     this.breakpointDetector = new BreakpointDetector({ settings: {}, logger: this.log });
     this.interventionManager = new NonEducationalInterventionManager({
       logger: this.log,
@@ -335,6 +338,11 @@ export class YouTubeLearningAssistantApp {
       onSaveSettings: this.handleSaveSettings.bind(this),
       onLoadDashboardData: this.handleLoadDashboardData.bind(this),
       onManualTriggerActivity: this.handleManualTriggerActivity.bind(this),
+      onStartListeningPractice: this.handleStartListeningPractice.bind(this),
+      onPlayListeningWindow: this.handlePlayListeningWindow.bind(this),
+      onStopListeningPlayback: this.handleStopListeningPlayback.bind(this),
+      onEvaluateListeningAnswer: this.handleEvaluateListeningAnswer.bind(this),
+      onContinueListeningPractice: this.handleContinueListeningPractice.bind(this),
       onTimelineMarkerClick: this.handleTimelineMarkerClick.bind(this),
       onOverrideClassification: this.handleOverrideClassification.bind(this),
       onContinueVocabulary: this.handleContinueFromVocabulary.bind(this),
@@ -463,6 +471,8 @@ export class YouTubeLearningAssistantApp {
       this.sessionEpoch === sessionEpoch;
 
     if (!isSameSession) {
+      this._listeningPracticeRequestId += 1;
+      this.videoController.cancelRangePlayback();
       this.currentVideoId = videoId;
       this.sessionEpoch = sessionEpoch;
       this.videoMetadata = metadata || { videoId, chapters: [], captionTracks: [] };
@@ -1614,6 +1624,107 @@ export class YouTubeLearningAssistantApp {
     this.isActivityActive = false;
     this.uiManager.setStatus('Active', 'ready');
     this.videoController.resume();
+  }
+
+  async handleStartListeningPractice() {
+    const videoId = this.currentVideoId;
+    const sessionEpoch = this.sessionEpoch;
+    if (!videoId) return;
+    if (this.isActivityActive && this.uiManager.activePanel !== 'listening-practice') {
+      this.uiManager.setStatus('Finish the current activity first', 'preparing');
+      return;
+    }
+
+    const requestId = ++this._listeningPracticeRequestId;
+    const isCurrent = () => requestId === this._listeningPracticeRequestId &&
+      this.videoController.isSessionValid(videoId, sessionEpoch) &&
+      this.uiManager.activePanel === 'listening-practice';
+
+    this.videoController.cancelRangePlayback();
+    this.videoController.pause();
+    this.isActivityActive = true;
+    this.uiManager.setStatus('Choosing listening clip...', 'preparing');
+    this.uiManager.showListeningPractice({ isSelecting: true });
+    this.log(`[Listening] Starting AI passage selection for ${videoId} (epoch ${sessionEpoch}).`);
+
+    try {
+      const cues = await this.getOriginalTranscriptCues(this.lastSubtitleResult || {});
+      if (!isCurrent()) return;
+      if (!cues.length) {
+        const fetchState = this.subtitleManager.lastFetchStatus?.state;
+        const message = fetchState === 'unavailable'
+          ? 'This video has no retrievable captions, so a listening transcript cannot be checked.'
+          : fetchState && fetchState !== 'available'
+            ? 'The video captions could not be retrieved right now. Check the subtitle status and try again.'
+            : 'No usable original-language transcript is available for this video yet. Try again in a moment.';
+        throw new Error(message);
+      }
+
+      const exercise = await this.listeningPractice.selectWindow({
+        videoId,
+        sessionEpoch,
+        videoTitle: this.videoMetadata?.title || '',
+        languageCode: this.subtitleManager.primaryTrack?.languageCode || '',
+        cues,
+        duration: this.getEffectiveDuration()
+      });
+      if (!isCurrent()) return;
+
+      this.log(`[Listening] AI selected ${exercise.start.toFixed(1)}-${exercise.end.toFixed(1)}s (${exercise.languageCode || 'unknown'}), ${cues.length} transcript cues.`);
+      this.uiManager.setStatus('Listening practice ready', 'ready');
+      this.uiManager.showListeningPractice({ exercise });
+    } catch (err) {
+      if (!isCurrent()) return;
+      this.log(`[Listening] Passage selection failed for ${videoId}: ${err?.message || String(err)}`);
+      this.uiManager.setStatus('Listening practice unavailable', 'paused');
+      this.uiManager.showListeningPractice({ error: err?.message || 'Could not prepare a listening passage. Please try again.' });
+    }
+  }
+
+  handlePlayListeningWindow(exercise) {
+    if (!exercise || this.uiManager.activePanel !== 'listening-practice') {
+      return Promise.reject(new Error('Open listening practice again to play this clip.'));
+    }
+    this.log(`[Listening] Playing selected audio window ${Number(exercise.start).toFixed(1)}-${Number(exercise.end).toFixed(1)}s.`);
+    return this.videoController.playRange(exercise.start, exercise.end);
+  }
+
+  handleStopListeningPlayback() {
+    this.videoController.cancelRangePlayback();
+    this.videoController.pause();
+  }
+
+  async handleEvaluateListeningAnswer(exercise, userAnswer) {
+    const videoId = this.currentVideoId;
+    const sessionEpoch = this.sessionEpoch;
+    if (!videoId || this.uiManager.activePanel !== 'listening-practice') {
+      throw new Error('This listening exercise is no longer active. Please choose a new clip.');
+    }
+    this.log(`[Listening] Sending transcription for AI grading at ${Number(exercise?.start || 0).toFixed(1)}s.`);
+    const evaluation = await this.listeningPractice.evaluateAnswer({
+      videoId,
+      sessionEpoch,
+      videoTitle: this.videoMetadata?.title || '',
+      exercise,
+      userAnswer
+    });
+    if (!this.videoController.isSessionValid(videoId, sessionEpoch) || this.uiManager.activePanel !== 'listening-practice') {
+      throw new Error('The video changed before grading finished. Choose a new listening clip.');
+    }
+    this.log(`[Listening] AI grading complete: score=${evaluation.score}%.`);
+    return evaluation;
+  }
+
+  handleContinueListeningPractice() {
+    this._listeningPracticeRequestId += 1;
+    this.videoController.cancelRangePlayback();
+    if (this.vocabularyPrepGate) {
+      this.isActivityActive = false;
+      this.videoController.pause();
+      this.uiManager.setStatus('Complete vocabulary prep to watch', 'preparing');
+      return;
+    }
+    this.handleContinueWatching();
   }
 
   async handleRequestExplanation(activity) {

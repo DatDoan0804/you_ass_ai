@@ -38,12 +38,14 @@ export class VideoController {
     this.isSystemPausing = false;
     this.isProgrammaticSeek = false;
     this.playbackGate = false;
+    this.rangePlayback = null;
 
     this.boundTimeUpdate = this.handleTimeUpdate.bind(this);
     this.boundSeeked = this.handleSeeked.bind(this);
     this.boundRateChange = this.handleRateChange.bind(this);
     this.boundDurationChange = this.handleDurationChange.bind(this);
     this.boundPlay = this.handlePlay.bind(this);
+    this.boundEnded = this.handleEnded.bind(this);
     this.boundNavigateFinish = this.handleNavigation.bind(this);
     this.mutationObserver = null;
   }
@@ -94,6 +96,7 @@ export class VideoController {
     const newVideoId = VideoController.extractVideoIdFromUrl();
 
     if (!newVideoId) {
+      this.cancelRangePlayback(true);
       this.detachVideoListeners();
       this.currentVideoId = null;
       this.sessionEpoch += 1;
@@ -105,6 +108,7 @@ export class VideoController {
       return;
     }
 
+    this.cancelRangePlayback(true);
     this.currentVideoId = newVideoId;
     this.sessionEpoch += 1;
     this.log(`[Captions] Detected YouTube video ID ${newVideoId} (epoch ${this.sessionEpoch}).`);
@@ -144,6 +148,7 @@ export class VideoController {
 
     if (!candidate || candidate === this.videoElement) return;
 
+    this.cancelRangePlayback(true);
     this.detachVideoListeners();
     this.videoElement = candidate;
     this.videoElement.addEventListener('timeupdate', this.boundTimeUpdate);
@@ -152,6 +157,7 @@ export class VideoController {
     this.videoElement.addEventListener('durationchange', this.boundDurationChange);
     this.videoElement.addEventListener('loadedmetadata', this.boundDurationChange);
     this.videoElement.addEventListener('play', this.boundPlay);
+    this.videoElement.addEventListener('ended', this.boundEnded);
   }
 
   detachVideoListeners() {
@@ -162,12 +168,26 @@ export class VideoController {
       this.videoElement.removeEventListener('durationchange', this.boundDurationChange);
       this.videoElement.removeEventListener('loadedmetadata', this.boundDurationChange);
       this.videoElement.removeEventListener('play', this.boundPlay);
+      this.videoElement.removeEventListener('ended', this.boundEnded);
       this.videoElement = null;
     }
   }
 
   handleTimeUpdate() {
-    if (!this.videoElement || !this.currentVideoId) return;
+    if (!this.videoElement) return;
+
+    if (this.rangePlayback) {
+      const currentTime = this.videoElement.currentTime;
+      if (!this.rangePlayback.started && currentTime >= this.rangePlayback.start && currentTime < this.rangePlayback.end) {
+        this.rangePlayback.started = true;
+      }
+      if (this.rangePlayback.started && currentTime >= this.rangePlayback.end) {
+        this.finishRangePlayback(true);
+        return;
+      }
+    }
+
+    if (!this.currentVideoId) return;
     if (this.videoElement.paused || this.videoElement.seeking) return;
 
     const currentTime = this.videoElement.currentTime;
@@ -210,10 +230,66 @@ export class VideoController {
   }
 
   handlePlay() {
-    if (this.playbackGate && this.videoElement && !this.videoElement.paused) {
+    if (
+      this.playbackGate &&
+      !this.rangePlayback?.bypassPlaybackGate &&
+      this.videoElement &&
+      !this.videoElement.paused
+    ) {
       this.log('[Vocabulary] Pausing playback until vocabulary prep is continued.');
       this.videoElement.pause();
     }
+  }
+
+  handleEnded() {
+    if (this.rangePlayback) this.finishRangePlayback(true);
+  }
+
+  /** Plays an exact section of the current YouTube video and pauses at its end. */
+  playRange(startSeconds, endSeconds) {
+    const video = this.videoElement;
+    const start = Math.max(0, Number(startSeconds));
+    const end = Math.min(Number(endSeconds), this.getDuration() || Number(endSeconds));
+    if (!video || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      return Promise.reject(new Error('The selected audio clip is not available in this video.'));
+    }
+
+    this.cancelRangePlayback();
+
+    return new Promise((resolve, reject) => {
+      this.rangePlayback = { start, end, started: false, bypassPlaybackGate: true, resolve };
+      this.seekTo(start);
+      try {
+        const playResult = video.play();
+        if (playResult && typeof playResult.catch === 'function') {
+          playResult.catch((err) => {
+            if (this.rangePlayback?.resolve === resolve) {
+              this.rangePlayback = null;
+              reject(new Error(err?.message || 'The video player blocked audio playback.'));
+            }
+          });
+        }
+      } catch (err) {
+        if (this.rangePlayback?.resolve === resolve) this.rangePlayback = null;
+        reject(new Error(err?.message || 'The video player could not start audio playback.'));
+      }
+    });
+  }
+
+  finishRangePlayback(completed) {
+    const playback = this.rangePlayback;
+    if (!playback) return;
+    this.rangePlayback = null;
+    this.pause();
+    playback.resolve(Boolean(completed));
+  }
+
+  cancelRangePlayback(pause = false) {
+    if (!this.rangePlayback) return;
+    const playback = this.rangePlayback;
+    this.rangePlayback = null;
+    if (pause) this.pause();
+    playback.resolve(false);
   }
 
   /**
