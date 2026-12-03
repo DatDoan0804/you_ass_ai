@@ -38,6 +38,22 @@ export class ShortcutManager {
     ];
   }
 
+  getFocusedToggleAction(active) {
+    if (!active) return null;
+
+    // Main panel container focused directly
+    if (active.id === 'yt-learn-dedicated-bar') {
+      return () => this.app.uiManager.toggleBar();
+    }
+
+    // Vocab panel card focused directly
+    if (active.classList?.contains('yt-learn-vocab-card')) {
+      return () => this.app.uiManager.toggleVocabularyDrawer();
+    }
+
+    return null;
+  }
+
   /**
    * Prevents triggering hotkeys when user is typing in a form or comment
    */
@@ -54,6 +70,17 @@ export class ShortcutManager {
   }
 
   handleKeyDown(e) {
+    if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const active = document.activeElement;
+      const action = this.getFocusedToggleAction(active);
+      if (action) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        action();
+        return;
+      }
+    }
     // Debug log to see any key press with Alt/Ctrl
     if (e.altKey || e.ctrlKey) {
       console.log('[YT-Learn Shortcut] Key detected:', {

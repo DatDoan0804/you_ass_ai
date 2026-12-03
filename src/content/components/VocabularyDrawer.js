@@ -268,7 +268,7 @@ export function VocabularyDrawer({
     >
       <div
         class="yt-learn-card yt-learn-vocab-card"
-        tabindex="-1"
+        tabindex="0"
         onClick=${(e) => e && e.stopPropagation && e.stopPropagation()}
       >
         <div class="yt-learn-card-header">
