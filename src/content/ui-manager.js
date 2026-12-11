@@ -189,6 +189,122 @@ export class UIManager {
     this.renderDedicatedBar();
   }
 
+  /**
+   * Shows a short-lived toast/popup to indicate a background error without
+   * interrupting the user. Auto-dismisses after 6 seconds.
+   */
+  showToast(message, type = 'error') {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    this.ensureOverlayHost();
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body || this.rootContainer;
+    if (!host || typeof host.appendChild !== 'function') return;
+    const existing = host.querySelector?.('.yt-learn-vocab-error-toast, .yt-learn-listening-error-toast');
+    if (existing) existing.remove();
+    const toast = document.createElement('div');
+    toast.className = `yt-learn-toast yt-learn-${type === 'listening' ? 'listening' : 'vocab'}-error-toast`;
+    toast.style.maxWidth = '360px';
+    toast.style.left = '24px';
+    toast.style.right = 'auto';
+    toast.innerHTML = `
+      <div style="display:flex;align-items:flex-start;gap:10px;">
+        <div style="font-size:20px;flex-shrink:0;">${type === 'listening' ? '🎧' : '📖'}</div>
+        <div style="flex:1;">
+          <div style="font-weight:700;color:#fca5a5;font-size:12.5px;">
+            ${type === 'listening' ? 'Listening practice error' : 'Vocabulary prep error'}
+          </div>
+          <div style="color:#f8fafc;font-size:12.5px;line-height:1.5;margin-top:2px;">${this.escapeHtml(message)}</div>
+        </div>
+      </div>
+      <button style="position:absolute;top:8px;right:10px;background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:16px;" aria-label="Close">✕</button>
+    `;
+    const dismiss = () => { if (toast.isConnected) toast.remove(); };
+    toast.querySelector('button')?.addEventListener('click', dismiss);
+    host.appendChild(toast);
+    setTimeout(dismiss, 6000);
+  }
+
+  showVocabularyErrorToast(message) {
+    this.showToast(message, 'vocab');
+  }
+
+  showListeningErrorToast(message) {
+    this.showToast(message, 'listening');
+  }
+
+  /**
+   * Shows a word-teaching popup (translation, compound breakdown, example + English
+   * translation) positioned on the left side so it never overlaps the main
+   * write & listen panel on the right.
+   */
+  showWordTeachingPopup(data = {}) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    this.ensureOverlayHost();
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body || this.rootContainer;
+    if (!host || typeof host.appendChild !== 'function') return;
+    const existing = host.querySelector?.('.yt-learn-word-teaching-popup');
+    if (existing) existing.remove();
+
+    const word = String(data.word || '').trim();
+    const translation = String(data.translation || data.meaning || '').trim();
+    const contextualMeaning = String(data.contextualMeaning || '').trim();
+    const components = String(data.components || '').trim();
+    const example = String(data.example || data.context || '').trim();
+    const exampleTranslation = String(data.exampleTranslation || '').trim();
+    const hasAudio = typeof data.timestamp === 'number' && !isNaN(data.timestamp);
+
+    const popup = document.createElement('div');
+    popup.className = 'yt-learn-word-teaching-popup';
+    popup.style.position = 'fixed';
+    popup.style.top = '110px';
+    popup.style.left = '24px';
+    popup.style.right = 'auto';
+    popup.style.width = 'min(340px, 92vw)';
+    popup.style.background = 'var(--yt-learn-bg)';
+    popup.style.border = '1px solid var(--yt-learn-accent)';
+    popup.style.borderRadius = '12px';
+    popup.style.padding = '14px 16px';
+    popup.style.color = 'var(--yt-learn-text)';
+    popup.style.fontFamily = 'var(--yt-learn-font)';
+    popup.style.fontSize = '13px';
+    popup.style.lineHeight = '1.5';
+    popup.style.boxShadow = '0 16px 32px rgba(0, 0, 0, 0.6)';
+    popup.style.zIndex = '2147483647';
+    popup.style.pointerEvents = 'auto';
+    popup.style.animation = 'ytLearnSlideUp 0.22s ease-out';
+
+    popup.innerHTML = `
+      <button data-action="close" style="position:absolute;top:8px;right:10px;background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:16px;" aria-label="Close">✕</button>
+      <div style="font-weight:800;color:#38bdf8;font-size:10px;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px;">Word taught</div>
+      <div style="font-size:24px;font-weight:800;color:#f8fafc;margin-bottom:4px;word-break:break-word;">${this.escapeHtml(word)}</div>
+      ${translation ? `<div style="font-size:13px;color:#f1f5f9;font-weight:600;margin-bottom:4px;">${this.escapeHtml(translation)}</div>` : ''}
+      ${contextualMeaning ? `<div style="font-size:12.5px;color:#cbd5e1;margin:4px 0 2px;"><strong>Context:</strong> ${this.escapeHtml(contextualMeaning)}</div>` : ''}
+      ${components ? `<div style="font-size:12.5px;color:#fcd34d;margin:4px 0 2px;"><strong>Breakdown:</strong> ${this.escapeHtml(components)}</div>` : ''}
+      ${example ? `<div style="font-size:12.5px;color:#cbd5e1;margin:4px 0 2px;"><strong>Example:</strong> “${this.escapeHtml(example)}”</div>` : ''}
+      ${exampleTranslation ? `<div style="font-size:12.5px;color:#a7f3d0;font-style:italic;margin-top:2px;"><strong>English:</strong> ${this.escapeHtml(exampleTranslation)}</div>` : ''}
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        ${hasAudio ? '<button data-action="audio" class="yt-learn-btn yt-learn-btn-secondary" style="flex:1;">🔊 Hear in video</button>' : ''}
+        <button data-action="close" class="yt-learn-btn yt-learn-btn-ghost" style="flex:1;" aria-label="Close">Close</button>
+      </div>
+    `;
+
+    const dismiss = () => { if (popup.isConnected) popup.remove(); };
+    popup.querySelectorAll('[data-action="close"]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismiss();
+      });
+    });
+    popup.querySelector('[data-action="audio"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof this.callbacks.onPlayWordAudio === 'function') {
+        this.callbacks.onPlayWordAudio(data.timestamp);
+      }
+    });
+
+    host.appendChild(popup);
+    setTimeout(dismiss, 20000);
+  }
+
   setVideoClassification(classification, userOverride = null) {
     this.videoClassification = classification;
     this.userClassificationOverride = userOverride;
@@ -323,7 +439,7 @@ export class UIManager {
         this.callbacks.onManualTriggerActivity();
       }}
       onListeningPractice=${() => {
-        this.callbacks.onStartListeningPractice();
+        this.toggleListeningPractice();
       }}
       onOpenDashboard=${() => {
         if (this.activePanel === 'dashboard') {
@@ -442,7 +558,7 @@ export class UIManager {
       });
 
       this.barContainer.querySelector?.('#yt-learn-listening-btn')?.addEventListener?.('click', () => {
-        this.callbacks.onStartListeningPractice();
+        this.toggleListeningPractice();
       });
 
       this.barContainer.querySelector?.('#yt-learn-dashboard-btn')?.addEventListener?.('click', () => {
@@ -826,28 +942,54 @@ export class UIManager {
     mountComponent(vnode, this.rootContainer);
   }
 
-  showListeningPractice({ exercise = null, isSelecting = false, error = '' } = {}) {
+  showListeningPractice({ exercise = null, isSelecting = false, error = '', preserveRevision = false } = {}) {
     this.ensureOverlayHost();
     this.activePanel = 'listening-practice';
-    const revision = ++this.listeningPanelRevision;
+    this._lastListeningProps = { exercise, isSelecting, error };
+    const revision = preserveRevision ? this.listeningPanelRevision : ++this.listeningPanelRevision;
 
     const vnode = html`<${ListeningPracticeOverlay}
       key=${revision}
       exercise=${exercise}
       isSelecting=${isSelecting}
       error=${error}
+      isVideoHidden=${this.isVideoHidden}
       onPlayWindow=${(selected) => this.callbacks.onPlayListeningWindow(selected)}
+      onResumeOrPlayWindow=${(selected) => this.callbacks.onResumeOrPlayListeningWindow?.(selected)}
+      onPausePlayback=${() => this.callbacks.onPauseListeningPlayback?.()}
       onStopPlayback=${() => this.callbacks.onStopListeningPlayback()}
       onEvaluateAnswer=${(selected, answer) => this.callbacks.onEvaluateListeningAnswer(selected, answer)}
       onContinue=${() => {
         this.closeOverlay();
         this.callbacks.onContinueListeningPractice();
       }}
-      onPickAnother=${() => this.callbacks.onStartListeningPractice()}
-      onRetry=${() => this.callbacks.onStartListeningPractice()}
+      onPickAnother=${() => this.callbacks.onStartListeningPractice({ forceNew: true })}
+      onRetry=${() => this.callbacks.onStartListeningPractice({ forceNew: true })}
+      onForward=${() => this.callbacks.onForward()}
+      onRewind=${() => this.callbacks.onRewind()}
+      onToggleHideVideo=${() => this.callbacks.onToggleHideVideo()}
+      onExplainWord=${(word) => this.callbacks.onExplainWord(word)}
     />`;
 
     mountComponent(vnode, this.rootContainer);
+  }
+
+  setVideoHidden(hidden) {
+    this.isVideoHidden = Boolean(hidden);
+    if (this.activePanel === 'listening-practice' && this._lastListeningProps) {
+      this.showListeningPractice({ ...this._lastListeningProps, preserveRevision: true });
+    }
+  }
+
+  toggleListeningPractice() {
+    if (this.activePanel === 'listening-practice') {
+      this.closeOverlay();
+      if (typeof this.callbacks.onContinueListeningPractice === 'function') {
+        this.callbacks.onContinueListeningPractice();
+      }
+    } else if (typeof this.callbacks.onStartListeningPractice === 'function') {
+      this.callbacks.onStartListeningPractice();
+    }
   }
 
   minimizeActivity(activity, currentAnswer = '') {
@@ -1388,6 +1530,11 @@ export class UIManager {
           this.callbacks.onSeekToTimestamp(time);
         }
       }}
+      onPlayWordAudio=${(timestamp) => {
+        if (typeof this.callbacks.onPlayWordAudio === 'function') {
+          this.callbacks.onPlayWordAudio(timestamp);
+        }
+      }}
     />`;
 
     // Mount directly into the shared overlay root so closeOverlay() can unmount
@@ -1427,6 +1574,9 @@ export class UIManager {
     this.activePanel = null;
     this.activeActivityId = null;
     this.isSubmitting = false;
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll?.('.yt-learn-word-teaching-popup')?.forEach?.((el) => el.remove());
+    }
     if (this.rootContainer) {
       mountComponent(null, this.rootContainer);
     }

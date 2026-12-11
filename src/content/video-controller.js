@@ -246,7 +246,7 @@ export class VideoController {
   }
 
   /** Plays an exact section of the current YouTube video and pauses at its end. */
-  playRange(startSeconds, endSeconds) {
+  playRange(startSeconds, endSeconds, { resumeFromCurrent = false } = {}) {
     const video = this.videoElement;
     const start = Math.max(0, Number(startSeconds));
     const end = Math.min(Number(endSeconds), this.getDuration() || Number(endSeconds));
@@ -256,9 +256,17 @@ export class VideoController {
 
     this.cancelRangePlayback();
 
+    const shouldResume =
+      resumeFromCurrent &&
+      Number.isFinite(video.currentTime) &&
+      video.currentTime >= start &&
+      video.currentTime < end - 0.25;
+
     return new Promise((resolve, reject) => {
-      this.rangePlayback = { start, end, started: false, bypassPlaybackGate: true, resolve };
-      this.seekTo(start);
+      this.rangePlayback = { start, end, started: shouldResume, bypassPlaybackGate: true, resolve };
+      if (!shouldResume) {
+        this.seekTo(start);
+      }
       try {
         const playResult = video.play();
         if (playResult && typeof playResult.catch === 'function') {

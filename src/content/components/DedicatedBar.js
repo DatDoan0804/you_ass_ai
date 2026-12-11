@@ -54,7 +54,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-fab yt-learn-collapsed-btn"
           id="yt-learn-expand-bar-btn"
-          title="Expand AI Tutor Bar"
+          title="Expand AI Tutor Bar (Alt+C)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onToggleCollapse();
@@ -155,7 +155,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-fab"
           id="yt-learn-toggle-btn"
-          title="Click to toggle AI Learning Assistant"
+          title="Click to toggle AI Learning Assistant (Alt+A)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onToggleAi();
@@ -172,7 +172,7 @@ export function DedicatedBar({
           <button
             class="yt-learn-icon-btn ${isDualOn ? 'active-toggle' : ''}"
             id="yt-learn-dual-subs-btn"
-            title="Toggle 2nd Subtitle on/off (displayed alongside YouTube native subtitles)${serverTitle}"
+            title="Toggle 2nd Subtitle on/off (Alt+D)${serverTitle}"
             onClick=${(e) => {
               if (e && e.stopPropagation) e.stopPropagation();
               onToggleDualSubs();
@@ -215,7 +215,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn yt-learn-vocab-btn ${isVocabOn ? 'active-toggle' : (vocabCount > 0 ? 'active-vocab' : '')}"
           id="yt-learn-vocab-btn"
-          title="Pre-video vocabulary prep: Click to open/toggle list"
+          title="Pre-video vocabulary prep (Alt+V or Alt+;)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onToggleVocab();
@@ -227,7 +227,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn"
           id="yt-learn-now-btn"
-          title="Generate activity for current section now"
+          title="Generate activity for current section now (Alt+Q)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onManualTrigger();
@@ -239,7 +239,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn yt-learn-listening-btn"
           id="yt-learn-listening-btn"
-          title="Practice listening and transcribe a short AI-selected audio clip"
+          title="Practice listening (Alt+L)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onListeningPractice();
@@ -251,7 +251,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn ${activePanel === 'dashboard' ? 'is-active' : ''}"
           id="yt-learn-dashboard-btn"
-          title="Learning Profile & Activity History"
+          title="Learning Profile & Activity History (Alt+P)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onOpenDashboard();
@@ -263,7 +263,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn ${activePanel === 'settings' ? 'is-active' : ''}"
           id="yt-learn-settings-btn"
-          title="Assistant Settings & API Key"
+          title="Assistant Settings & API Key (Alt+S)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onOpenSettings();
@@ -275,7 +275,7 @@ export function DedicatedBar({
         <button
           class="yt-learn-icon-btn yt-learn-collapse-bar-btn"
           id="yt-learn-collapse-bar-btn"
-          title="Collapse Bar to Mini Pill"
+          title="Collapse Bar to Mini Pill (Alt+C)"
           onClick=${(e) => {
             if (e && e.stopPropagation) e.stopPropagation();
             onToggleCollapse();

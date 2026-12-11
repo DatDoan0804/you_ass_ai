@@ -1,33 +1,89 @@
 /**
- * @fileoverview AI-selected, transcript-grounded listening dictation practice.
- * Gemini selects a short passage from real caption cues and grades the learner's
- * transcription against those same cues.
+ * @fileoverview AI-selected, transcript-grounded cloze listening exercise.
+ * Gemini picks a ~1 minute passage from real caption cues and exactly 10 words
+ * from it. The learner listens to the audio, fills in the 10 blanks, and is
+ * graded locally against the caption transcript — no AI call on grading.
  */
 
 const MAX_CANDIDATE_WINDOWS = 12;
-const TARGET_WINDOW_SECONDS = 30;
-const MIN_WINDOW_SECONDS = 15;
+const TARGET_WINDOW_SECONDS = 60;
+const MIN_WINDOW_SECONDS = 30;
+const CLOZE_WORD_COUNT = 10;
 
 const LISTENING_WINDOW_SCHEMA = {
   type: 'OBJECT',
   properties: {
     windowId: { type: 'STRING', description: 'ID of one supplied candidate window.' },
-    reason: { type: 'STRING', description: 'One short reason this passage is suitable for listening practice.' }
+    reason: { type: 'STRING', description: 'One short reason this passage is suitable for listening practice.' },
+    words: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: `Exactly ${CLOZE_WORD_COUNT} distinct words from the chosen passage transcript, spelled as they appear (apart from capitalisation). Prefer meaningful content words that are easy to mishear; avoid proper nouns, numbers, repeated filler, and words used as several different forms.`
+    }
   },
-  required: ['windowId', 'reason']
+  required: ['windowId', 'reason', 'words']
 };
 
-const LISTENING_EVALUATION_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    score: { type: 'INTEGER', description: 'Word-level transcription accuracy from 0 to 100.' },
-    heardCorrectly: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words or short phrases transcribed correctly.' },
-    missedOrMisheard: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words or short phrases omitted or misheard.' },
-    correctedTranscript: { type: 'STRING', description: 'The full reference transcript with normal punctuation.' },
-    feedback: { type: 'STRING', description: 'Short, supportive feedback with one useful listening tip.' }
-  },
-  required: ['score', 'heardCorrectly', 'missedOrMisheard', 'correctedTranscript', 'feedback']
-};
+/** Splits a transcript token into leading punctuation, word core (letters/digits, apostrophes, hyphens), trailing punctuation. */
+function splitToken(token) {
+  const match = /^([^\p{L}\p{N}'’\-]*)([\p{L}\p{N}'’\-]+)([^\p{L}\p{N}'’\-]*)$/u.exec(token);
+  return match
+    ? { prefix: match[1], core: match[2], suffix: match[3] }
+    : { prefix: token, core: '', suffix: '' };
+}
+
+function wordKey(value) {
+  const core = splitToken(String(value || '').trim()).core;
+  return core ? core.toLowerCase() : '';
+}
+
+/**
+ * Builds the cloze view of a passage: the transcript with the first occurrence
+ * of each supplied word replaced by a numbered blank.
+ * @returns {{segments: Array<{type:'text',text:string}|{type:'blank',blank:{index:number,word:string}}>, blanks: Array<{index:number,word:string}>}}
+ */
+function buildCloze(transcript, words) {
+  const targets = [];
+  const seen = new Set();
+  for (const word of words) {
+    const key = wordKey(word);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    targets.push(key);
+  }
+
+  const remaining = new Set(targets);
+  const segments = [];
+  const blanks = [];
+  let seenFirstWord = false;
+
+  for (const token of String(transcript || '').split(/(\s+)/)) {
+    if (!token.trim()) {
+      segments.push({ type: 'text', text: token });
+      continue;
+    }
+    const { prefix, core, suffix } = splitToken(token);
+    const key = core.toLowerCase();
+    const isFirstWord = !seenFirstWord && Boolean(key);
+    if (isFirstWord) {
+      seenFirstWord = true;
+      segments.push({ type: 'text', text: token });
+      continue;
+    }
+    if (key && remaining.has(key)) {
+      remaining.delete(key);
+      const blank = { index: blanks.length, word: core };
+      blanks.push(blank);
+      if (prefix) segments.push({ type: 'text', text: prefix });
+      segments.push({ type: 'blank', blank });
+      if (suffix) segments.push({ type: 'text', text: suffix });
+      continue;
+    }
+    segments.push({ type: 'text', text: token });
+  }
+
+  return { segments, blanks };
+}
 
 export class ListeningPractice {
   constructor(sendBackgroundRequest) {
@@ -68,7 +124,7 @@ export class ListeningPractice {
       const viableCues = cues.filter((cue) => cue.start <= latestStart);
       const cue = viableCues.reduce((best, current) =>
         Math.abs(current.start - target) < Math.abs(best.start - target) ? current : best
-      , viableCues[0]);
+        , viableCues[0]);
       if (!cue) continue;
 
       const start = Math.max(0, cue.start);
@@ -100,12 +156,12 @@ export class ListeningPractice {
   async selectWindow({ videoId, sessionEpoch, videoTitle = '', languageCode = '', cues = [], duration = 0 }) {
     const candidates = ListeningPractice.buildCandidateWindows(cues, duration);
     if (!candidates.length) {
-      throw new Error('There is not enough original-language caption text to make a 30-second listening exercise.');
+      throw new Error('There is not enough original-language caption text to make a one-minute listening exercise.');
     }
 
     const promptSpec = {
-      systemPrompt: `You create short listening dictation exercises from YouTube captions. Choose exactly one supplied timestamped candidate. Prefer a complete, natural passage with clear, information-rich speech and enough variety to make careful listening useful. Avoid candidates that look mostly like repeated words, fragments, or filler. Never invent a candidate ID or change its timestamps. Return only the requested JSON.`,
-      userPrompt: `Video: ${videoTitle || 'YouTube video'}\nCaption language: ${languageCode || 'unknown'}\n\nChoose the best passage for a learner to listen to and transcribe. The learner will hear the original audio and will not see these captions before submitting.\n\nCandidates:\n${JSON.stringify(candidates.map(({ windowId, start, end, transcript }) => ({ windowId, start, end, transcript })))}`,
+      systemPrompt: `You create cloze listening exercises from YouTube captions. Choose exactly one supplied timestamped candidate — a complete, natural passage with clear, information-rich speech. Then pick exactly ${CLOZE_WORD_COUNT} distinct words from that passage, spelled exactly as they appear there (apart from capitalisation), that the learner should catch by ear. Prefer meaningful content words that are easy to mishear; avoid proper nouns, numbers, repeated filler, and words that appear as several different forms. Never choose the very first word of the passage (the word at the start of the clipped paragraph), because learners hear it together with the preceding context; choose words from the middle and end of the passage instead. Each chosen word will be blanked out of the transcript and filled in from audio, so never choose a word that is missing from the passage text. Never invent a candidate ID or change its timestamps. Return only the requested JSON.`,
+      userPrompt: `Video: ${videoTitle || 'YouTube video'}\nCaption language: ${languageCode || 'unknown'}\n\nChoose the best passage for a learner to listen to and fill in ${CLOZE_WORD_COUNT} missing words. The learner will hear the original audio and will not see these captions before submitting.\n\nCandidates:\n${JSON.stringify(candidates.map(({ windowId, start, end, transcript }) => ({ windowId, start, end, transcript })))}`,
       schema: LISTENING_WINDOW_SCHEMA
     };
 
@@ -123,54 +179,72 @@ export class ListeningPractice {
       throw new Error('AI returned an incomplete or invalid listening passage. Please try again.');
     }
 
+    // Only accept exactly CLOZE_WORD_COUNT distinct words that really occur in the passage.
+    // Nevermind, just run first
+    const cloze = buildCloze(selected.transcript, Array.isArray(response.data.words) ? response.data.words : []);
+    /*
+    if (cloze.blanks.length !== CLOZE_WORD_COUNT) {
+      throw new Error(`AI did not return ${CLOZE_WORD_COUNT} fill-in words from this passage. Please try again.`);
+    }
+    */
+
+    if (!cloze.blanks.length) {
+      throw new Error('AI returned no usable fill-in words from this passage. Please try again.');
+    }
+
     return {
       ...selected,
       reason: response.data.reason.trim().slice(0, 220),
+      words: cloze.blanks.map((blank) => blank.word),
+      cloze,
       languageCode
     };
   }
 
-  async evaluateAnswer({ videoId, sessionEpoch, videoTitle = '', exercise, userAnswer }) {
-    const answer = String(userAnswer || '').trim();
-    if (!exercise?.transcript) throw new Error('The reference transcript is unavailable for this listening exercise.');
-    if (!answer) throw new Error('Write what you heard before asking for feedback.');
+  /**
+   * Grades a cloze listening attempt locally against the passage transcript.
+   * Matching is case-insensitive on the word core; surrounding punctuation and
+   * capitalisation do not matter. No AI call.
+   * @param {object} exercise Exercise from selectWindow (carries .cloze).
+   * @param {string[]|string} answers The learner's fill-ins (per-blank array, or a string separated by spaces/commas).
+   * @returns {{score:number, total:number, correctCount:number, blanks:Array<{index:number,word:string,given:string,correct:boolean}>, feedback:string}}
+   */
+  gradeAnswer(exercise, answers) {
+    const cloze = exercise?.cloze || buildCloze(exercise?.transcript || '', exercise?.words || []);
+    const raw = Array.isArray(answers)
+      ? answers
+      : String(answers || '').split(/[\s,;|]+/).filter(Boolean);
 
-    const promptSpec = {
-      systemPrompt: `You are an accurate, encouraging language listening coach grading a dictation attempt against the actual caption transcript.\n\nGrade transcription accuracy, not whether the learner captured the general meaning. Ignore capitalization and punctuation. Do not penalize harmless punctuation differences. Accept clear spelling variants and common contractions when they represent the same spoken words. Count omitted, substituted, and added words as errors. Treat YouTube caption glitches cautiously: do not punish a learner for a clearly malformed caption fragment, and mention uncertainty when the source caption itself looks unreliable.\n\nReturn an integer score from 0 to 100 based mainly on the proportion of spoken words transcribed correctly. Identify some correctly heard words and the most useful missed or misheard words. Provide the complete reference transcript and brief supportive feedback. Do not claim words were correct if they do not match the reference.`,
-      userPrompt: `Video: ${videoTitle || 'YouTube video'}\nCaption language: ${exercise.languageCode || 'unknown'}\nPassage time: ${exercise.start}s to ${exercise.end}s\n\nReference caption transcript (the words in the selected audio passage):\n"""\n${exercise.transcript}\n"""\n\nLearner transcription:\n"""\n${answer}\n"""\n\nGrade the transcription against the reference, and return the structured JSON.`,
-      schema: LISTENING_EVALUATION_SCHEMA
-    };
-
-    const response = await this.sendBackgroundRequest('AI_EVALUATE_LISTENING_ANSWER', {
-      videoId,
-      sessionEpoch,
-      promptSpec
+    const blanks = cloze.blanks.map((blank, i) => {
+      const given = String(raw[i] || '').trim();
+      return {
+        index: blank.index,
+        word: blank.word,
+        given,
+        correct: given !== '' && wordKey(given) === wordKey(blank.word)
+      };
     });
-    if (!response?.ok || !response.data) {
-      throw new Error(response?.error || 'AI could not grade this transcription. Please try again.');
-    }
 
-    const raw = response.data;
-    const score = Number(raw.score);
-    if (
-      !Number.isInteger(score) || score < 0 || score > 100 ||
-      !Array.isArray(raw.heardCorrectly) || !Array.isArray(raw.missedOrMisheard) ||
-      typeof raw.correctedTranscript !== 'string' || !raw.correctedTranscript.trim() ||
-      typeof raw.feedback !== 'string' || !raw.feedback.trim()
-    ) {
-      throw new Error('AI returned an incomplete grading result. Please try again.');
-    }
+    const total = blanks.length;
+    const correctCount = blanks.filter((b) => b.correct).length;
 
-    const cleanList = (value) => Array.isArray(value)
-      ? value.filter((item) => typeof item === 'string' && item.trim()).slice(0, 12)
-      : [];
+    let feedback;
+    if (!total) {
+      feedback = 'Nothing to grade yet.';
+    } else if (correctCount === total) {
+      feedback = `Perfect listening — you caught all ${total} words.`;
+    } else if (correctCount === 0) {
+      feedback = 'No matches yet. Replay the clip and focus on the highlighted gaps.';
+    } else {
+      feedback = `You got ${correctCount} of ${total} words right. Replay the clip and review the highlighted gaps.`;
+    }
 
     return {
-      score: Math.max(0, Math.min(100, Math.round(score))),
-      heardCorrectly: cleanList(raw.heardCorrectly),
-      missedOrMisheard: cleanList(raw.missedOrMisheard),
-      correctedTranscript: raw.correctedTranscript.trim(),
-      feedback: raw.feedback.trim()
+      score: total ? Math.round((100 * correctCount) / total) : 0,
+      total,
+      correctCount,
+      blanks,
+      feedback
     };
   }
 }

@@ -46,7 +46,9 @@ export const DEFAULT_SETTINGS = {
     'writing_exercise',
     'memory_reinforcement'
   ],
-  learnerLevel: 'intermediate'
+  learnerLevel: 'intermediate',
+  learningLanguages: [], // language codes the user is learning; when a video matches, prep runs in background
+  prepOnVideoLanguageMatch: true, // auto-prepare vocab & listening for videos in a learning language
 };
 
 const memoryInterventionStore = new Map();

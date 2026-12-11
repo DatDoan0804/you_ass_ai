@@ -575,14 +575,87 @@
   font-size: 12px;
 }
 
-.yt-learn-listening-label {
-  color: var(--yt-learn-text);
-  font-weight: 700;
-  font-size: 12px;
+.yt-learn-cloze-counter {
+  color: var(--yt-learn-muted);
+  font-size: 11.5px;
 }
 
-.yt-learn-listening-answer {
-  min-height: 112px;
+.yt-learn-cloze-passage {
+  margin: 0;
+  color: #e2e8f0;
+  line-height: 2.3;
+  overflow-wrap: anywhere;
+}
+
+.yt-learn-cloze-input {
+  display: inline-block;
+  min-width: 3.5ch;
+  max-width: 13ch;
+  margin: 0 2px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--yt-learn-border);
+  background: rgba(30, 41, 59, 0.92);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.yt-learn-cloze-input:focus {
+  border-color: #7dd3fc;
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.22);
+}
+
+.yt-learn-cloze-input:disabled {
+  opacity: 0.6;
+}
+
+.yt-learn-cloze-word {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.yt-learn-cloze-word.is-correct {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.yt-learn-cloze-word.is-wrong {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.yt-learn-cloze-revealed {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-decoration-color: rgba(148, 163, 184, 0.5);
+}
+.yt-learn-cloze-revealed:hover {
+  background: rgba(56, 189, 248, 0.18);
+  text-decoration-color: #38bdf8;
+}
+
+.yt-learn-listening-actions .yt-learn-btn-ghost {
+  min-width: 36px;
+  justify-content: center;
+}
+
+@keyframes ytLearnSlideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.yt-learn-word-teaching-popup button[style*="position:absolute"] {
+  width: 24px; height: 24px; border-radius: 50%; display:flex; align-items:center; justify-content:center; line-height:1;
+}
+.yt-learn-word-teaching-popup button[style*="position:absolute"]:hover {
+  color: #f8fafc; background: rgba(255,255,255,0.08);
 }
 
 .yt-learn-listening-score {
@@ -1429,6 +1502,48 @@
   gap: 10px;
   justify-content: center;
   margin-top: 16px;
+}
+
+.yt-learn-vocab-audio-btn {
+  background: var(--yt-learn-surface);
+  border: 1px solid var(--yt-learn-border);
+  color: var(--yt-learn-text);
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 15px;
+  margin-left: 8px;
+  vertical-align: middle;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.yt-learn-vocab-audio-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--yt-learn-accent);
+  color: #38bdf8;
+}
+
+.yt-learn-vocab-example-translation {
+  color: #a7f3d0;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 6px;
+  font-style: italic;
+}
+
+.yt-learn-vocab-components {
+  color: #fcd34d;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+
+.yt-learn-vocab-components strong {
+  color: #fbbf24;
 }
 
 .yt-learn-vocab-actions button {

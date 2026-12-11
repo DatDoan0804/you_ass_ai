@@ -30,6 +30,14 @@ export const VOCABULARY_SCHEMA = {
           example: {
             type: 'STRING',
             description: 'A short example sentence from the video subtitles showing its usage.'
+          },
+          exampleTranslation: {
+            type: 'STRING',
+            description: 'The English translation of the example sentence.'
+          },
+          components: {
+            type: 'STRING',
+            description: 'If the word is a compound word, break it down into its components and explain each part (e.g., "Krankenhaus: kranken (sick) + Haus (house)"). Otherwise, leave empty.'
           }
         },
         required: ['word', 'translation', 'contextualMeaning']
@@ -51,6 +59,8 @@ Rules:
   * "translation": Clear definition or natural translation.
   * "contextualMeaning": The meaning of the word in this specific video context.
   * "example": A short example sentence from the video subtitles demonstrating how it is used.
+  * "exampleTranslation": The English translation of that example sentence.
+  * "components": If it is a compound word (especially common in languages like German), break it down and explain the parts.
 
 Output a valid JSON object matching the requested schema.`;
 
@@ -135,6 +145,11 @@ export function parseVocabularyResponse(responseData) {
     const example = typeof raw.example === 'string' ? raw.example.trim()
       : typeof raw.context === 'string' ? raw.context.trim()
       : typeof raw.sentence === 'string' ? raw.sentence.trim() : '';
+    const exampleTranslation = typeof raw.exampleTranslation === 'string' ? raw.exampleTranslation.trim()
+      : typeof raw.example_translation === 'string' ? raw.example_translation.trim() : '';
+    const components = typeof raw.components === 'string' ? raw.components.trim()
+      : typeof raw.breakdown === 'string' ? raw.breakdown.trim()
+      : typeof raw.wordBreakdown === 'string' ? raw.wordBreakdown.trim() : '';
 
     if (!word || (!translation && !contextualMeaning)) continue;
 
@@ -148,7 +163,9 @@ export function parseVocabularyResponse(responseData) {
       meaning: translation || contextualMeaning,
       contextualMeaning: contextualMeaning || translation,
       example,
-      context: example
+      context: example,
+      exampleTranslation,
+      components
     });
   }
 

@@ -53,6 +53,12 @@ export function SettingsDrawer({
   const [hideNativeSubtitles, setHideNativeSubtitles] = useSafeState(
     Boolean(settings.hideNativeSubtitles)
   );
+  const [learningLanguages, setLearningLanguages] = useSafeState(
+    Array.isArray(settings.learningLanguages) ? settings.learningLanguages.join(', ') : ''
+  );
+  const [prepOnVideoLanguageMatch, setPrepOnVideoLanguageMatch] = useSafeState(
+    settings.prepOnVideoLanguageMatch !== false
+  );
   const [saveStatus, setSaveStatus] = useSafeState('');
 
   const handleSave = async () => {
@@ -73,7 +79,12 @@ export function SettingsDrawer({
       primarySubtitleLang: primarySubtitleLang || 'auto',
       secondarySubtitleLang: secondarySubtitleLang || 'en',
       subtitleFontSize: subtitleFontSize || 'medium',
-      hideNativeSubtitles
+      hideNativeSubtitles,
+      learningLanguages: learningLanguages
+        .split(',')
+        .map((l) => l.trim().toLowerCase())
+        .filter(Boolean),
+      prepOnVideoLanguageMatch
     };
 
     setSaveStatus('Saving...');
@@ -160,6 +171,33 @@ export function SettingsDrawer({
                 onChange=${(e) => setEnableVocabularyPrep(e.target.checked)}
               />
               <span>Enable Pre-Video Vocabulary Preparation</span>
+            </label>
+          </div>
+
+          <div class="yt-learn-form-group">
+            <label class="yt-learn-label" for="yt-set-learning-langs">Learning Languages (ISO codes, comma-separated)</label>
+            <input
+              type="text"
+              class="yt-learn-input"
+              id="yt-set-learning-langs"
+              placeholder="de, fr, es, ja..."
+              value=${learningLanguages}
+              onInput=${(e) => setLearningLanguages(e.target.value)}
+            />
+            <small style="display:block;margin-top:4px;opacity:0.8;">
+              When video matches these languages, background prep starts automatically.
+            </small>
+          </div>
+
+          <div class="yt-learn-form-group">
+            <label class="yt-learn-checkbox-label">
+              <input
+                type="checkbox"
+                id="yt-set-prep-on-match"
+                checked=${prepOnVideoLanguageMatch}
+                onChange=${(e) => setPrepOnVideoLanguageMatch(e.target.checked)}
+              />
+              <span>Auto-prepare when language matches learning list</span>
             </label>
           </div>
 

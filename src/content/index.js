@@ -29,6 +29,7 @@ import { AnswerEvaluator } from '../ai/answer-evaluator.js';
 import { ListeningPractice } from '../ai/listening-practice.js';
 import { PromptBuilder } from '../ai/prompt-builder.js';
 import { buildVocabularyPrompt, parseVocabularyResponse } from '../ai/vocabulary-analyzer.js';
+
 import { SubtitleManager } from './subtitle-manager.js';
 import { BreakpointDetector } from './breakpoint-detector.js';
 import { VideoController } from './video-controller.js';
@@ -307,6 +308,10 @@ export class YouTubeLearningAssistantApp {
       logger: this.log
     });
 
+    this._preparedListeningExercise = null;
+    this._listeningPrepTriggered = false;
+    this._listeningPrepPromise = null;
+
     this.subtitleManager = new SubtitleManager(
       this.requestHandler,
       this.log,
@@ -340,6 +345,8 @@ export class YouTubeLearningAssistantApp {
       onManualTriggerActivity: this.handleManualTriggerActivity.bind(this),
       onStartListeningPractice: this.handleStartListeningPractice.bind(this),
       onPlayListeningWindow: this.handlePlayListeningWindow.bind(this),
+      onResumeOrPlayListeningWindow: this.handleResumeOrPlayListeningWindow.bind(this),
+      onPauseListeningPlayback: this.handlePauseListeningPlayback.bind(this),
       onStopListeningPlayback: this.handleStopListeningPlayback.bind(this),
       onEvaluateListeningAnswer: this.handleEvaluateListeningAnswer.bind(this),
       onContinueListeningPractice: this.handleContinueListeningPractice.bind(this),
@@ -362,6 +369,31 @@ export class YouTubeLearningAssistantApp {
           this.videoController.seekTo(timestamp);
           if (!this.vocabularyPrepGate) this.videoController.resume();
         }
+      },
+      onPlayWordAudio: (timestamp) => {
+        if (typeof timestamp === 'number' && !isNaN(timestamp)) {
+          this.log(`[Vocabulary] Playing audio from video at ${timestamp.toFixed(1)}s`);
+          const start = Math.max(0, timestamp);
+          const end = start + 4;
+          this.videoController.seekTo(start);
+          this.videoController.playRange(start, end).catch((err) => {
+            // playRange may be blocked by browser autoplay policy; fall back to seek + resume
+            this.log(`[Vocabulary] playRange blocked, falling back to seek+resume: ${err.message}`);
+            this.videoController.resume();
+          });
+        }
+      },
+      onToggleHideVideo: () => {
+        this.handleToggleHideVideo();
+      },
+      onForward: () => {
+        this.handleListeningForward();
+      },
+      onRewind: () => {
+        this.handleListeningRewind();
+      },
+      onExplainWord: (word) => {
+        this.handleExplainWord(word);
       },
       onRetryMetadataCheck: () => {
         if (this.currentVideoId) {
@@ -485,6 +517,11 @@ export class YouTubeLearningAssistantApp {
       this._isFetchingSecondary = false;
       this._lastSecondaryFetchAttempt = 0;
       this._secondaryFetchAttempts = 0;
+
+      // Stop hiding the video when the video changes.
+      if (this._videoHidden) {
+        this.handleToggleHideVideo();
+      }
       if (videoId) {
         this.activityGenerator.resetHistory(videoId);
       }
@@ -504,18 +541,24 @@ export class YouTubeLearningAssistantApp {
       }
 
       this.uiManager.mountDedicatedBarInSafeSlot();
-      this.vocabularyPrepGate = Boolean(this.settings.enableVocabularyPrep);
-      this.videoController.setPlaybackGate(this.vocabularyPrepGate);
-      this.uiManager.setVocabularyPrepGate(this.vocabularyPrepGate);
-      this.uiManager.setStatus(this.vocabularyPrepGate ? 'Preparing vocabulary...' : 'Loading Captions...', 'preparing');
+      // Vocabulary prep now runs in the background and never pauses playback.
+      // `wantVocabPrep` is true when the user enabled prep, or when the video
+      // language matches the user's learning-languages list (auto-prep on match).
+      const wantVocabPrep = Boolean(this.settings.enableVocabularyPrep);
+      this.vocabularyPrepGate = false;
+      this.videoController.setPlaybackGate(false);
+      this.uiManager.setVocabularyPrepGate(false);
+      this.uiManager.setStatus('Loading Captions...', 'preparing');
 
       await this.requestHandler('REGISTER_VIDEO_SESSION', { videoId, sessionEpoch }).catch(() => { });
 
-      if (this.vocabularyPrepGate) {
-        this.uiManager.setVocabularyStatus('preparing', 'Retrieving subtitles with yt-dlp...');
-        this.uiManager.showVocabularyDrawer();
-        this.prepareVideoVocabulary(videoId, sessionEpoch);
-      }
+      // Background vocab prep is triggered once the subtitle language is known
+      // (see the primary-cues block below). It never blocks the user.
+      this._wantVocabPrep = wantVocabPrep;
+      this._vocabPrepTriggered = false;
+      this._listeningPrepTriggered = false;
+      this._preparedListeningExercise = null;
+      this._listeningPrepPromise = null;
     } else {
       if (metadata) {
         this.videoMetadata = metadata;
@@ -627,9 +670,8 @@ export class YouTubeLearningAssistantApp {
         }).catch(() => { });
       }
       this.lastSubtitleResult = subtitleResult;
-      if (this.vocabularyPrepGate && this.vocabulary.length === 0 && this.uiManager.vocabularyState === 'preparing') {
-        this.prepareVideoVocabulary(videoId, sessionEpoch, originalCues);
-      }
+      this.triggerBackgroundVocabPrep(videoId, sessionEpoch, originalCues);
+      this.triggerBackgroundListeningPrep(videoId, sessionEpoch, originalCues);
     } else {
       const tracks = this.videoMetadata?.captionTracks || [];
       const availability = this.videoMetadata?.captionAvailability || 'unknown';
@@ -910,6 +952,12 @@ export class YouTubeLearningAssistantApp {
         explanation,
         example,
         context: example,
+        exampleTranslation: typeof raw.exampleTranslation === 'string'
+          ? raw.exampleTranslation.trim()
+          : (typeof raw.example_translation === 'string' ? raw.example_translation.trim() : ''),
+        components: typeof raw.components === 'string'
+          ? raw.components.trim()
+          : (typeof raw.breakdown === 'string' ? raw.breakdown.trim() : ''),
         contextualMeaning,
         pronunciation: typeof raw.pronunciation === 'string' ? raw.pronunciation.trim() : '',
         timestamp: Number.isFinite(Number(timestamp)) ? Number(timestamp) : null
@@ -917,6 +965,144 @@ export class YouTubeLearningAssistantApp {
       if (validated.length >= 8) break;
     }
     return { words: validated, received: rawItems.length, rejected };
+  }
+
+  /**
+   * Decides whether vocabulary preparation should run in the background for
+   * the current video. Runs when the user enabled prep, or when the video's
+   * subtitle language matches the user's learning-languages list.
+   * Never blocks playback; errors surface only as a toast/popup.
+   */
+  shouldAutoPrepareVocabulary(videoLang) {
+    if (!videoLang) return false;
+    const lang = String(videoLang).split('-')[0].toLowerCase();
+    const learning = Array.isArray(this.settings.learningLanguages)
+      ? this.settings.learningLanguages.map((l) => String(l || '').toLowerCase()).filter(Boolean)
+      : [];
+    const match = learning.some((l) => lang === l || lang.startsWith(l + '-') || l.startsWith(lang + '-'));
+    return Boolean(this.settings.enableVocabularyPrep) ||
+      (this.settings.prepOnVideoLanguageMatch !== false && Boolean(match));
+  }
+
+  findWordTimestampInCues(word, example = '', cues = [], range = null) {
+    if (!Array.isArray(cues) || cues.length === 0) return null;
+    const normalize = (value) => String(value || '')
+      .normalize('NFKC')
+      .toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+      .replace(/\s+/g, ' ');
+    const normWord = normalize(word);
+    if (!normWord) return null;
+    const normExample = normalize(example);
+    const isCjk = /[\u3040-\u30ff\u3400-\u9fff]/u.test(normWord);
+    const matchesPhrase = (text, phrase) => {
+      if (!phrase) return false;
+      if (isCjk) return text.includes(phrase);
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u').test(text);
+    };
+
+    const scopedCues = range && Number.isFinite(range.start) && Number.isFinite(range.end)
+      ? cues.filter((c) => Number.isFinite(Number(c?.start)) && Number(c.start) >= range.start - 1 && Number(c.start) <= range.end + 1)
+      : cues;
+    const pool = scopedCues.length > 0 ? scopedCues : cues;
+
+    let wordMatch = null;
+    let substringMatch = null;
+    for (const cue of pool) {
+      const start = Number(cue?.start);
+      if (!Number.isFinite(start) || !cue?.text) continue;
+      const normCue = normalize(cue.text);
+      if (!normCue) continue;
+      if (normExample && normExample.length >= 6 && (normCue.includes(normExample) || normExample.includes(normCue)) && matchesPhrase(normCue, normWord)) {
+        return start;
+      }
+      if (wordMatch === null && matchesPhrase(normCue, normWord)) {
+        wordMatch = start;
+      } else if (substringMatch === null && normCue.includes(normWord)) {
+        substringMatch = start;
+      }
+    }
+    return wordMatch !== null ? wordMatch : substringMatch;
+  }
+
+  /**
+   * Kicks off background vocabulary preparation without gating playback or
+   * forcing the drawer open. Only a toast/popup is shown on error.
+   */
+  async triggerBackgroundVocabPrep(videoId, sessionEpoch, cues = []) {
+    if (!videoId || this._vocabPrepTriggered) return;
+    const videoLang = this.subtitleManager?.primaryTrack?.languageCode ||
+      (Array.isArray(this.videoMetadata?.captionTracks) && this.videoMetadata.captionTracks[0]?.languageCode);
+    // `vocabularyPrepGate` is the legacy "user enabled prep" signal; keep it as
+    // an override so callers that set it directly still trigger prep. Otherwise
+    // defer to shouldAutoPrepareVocabulary (enableVocabularyPrep or language match).
+    if (!this.vocabularyPrepGate && !this.shouldAutoPrepareVocabulary(videoLang)) return;
+    this._vocabPrepTriggered = true;
+    this.uiManager.setVocabularyStatus('preparing', 'Preparing vocabulary in the background...');
+    try {
+      await this.prepareVideoVocabulary(videoId, sessionEpoch, cues.length ? cues : '', { isBackground: true });
+    } catch (err) {
+      if (!this.videoController.isSessionValid(videoId, sessionEpoch)) return;
+      this.log(`[Vocabulary] Background prep failed for ${videoId}: ${err.message}`);
+      this.uiManager.showVocabularyErrorToast(err?.message || 'Vocabulary preparation failed.');
+    }
+  }
+
+  /**
+   * Decides whether listening-practice preparation should run in the background
+   * for the current video. Runs when the video's subtitle language matches the
+   * user's learning-languages list. Never blocks playback.
+   */
+  shouldAutoPrepareListening(videoLang) {
+    if (!videoLang) return false;
+    const lang = String(videoLang).split('-')[0].toLowerCase();
+    const learning = Array.isArray(this.settings.learningLanguages)
+      ? this.settings.learningLanguages.map((l) => String(l || '').toLowerCase()).filter(Boolean)
+      : [];
+    const match = learning.some((l) => lang === l || lang.startsWith(l + '-') || l.startsWith(lang + '-'));
+    return this.settings.prepOnVideoLanguageMatch !== false && Boolean(match);
+  }
+
+  /**
+   * Pre-selects a listening window in the background so it is ready the moment
+   * the user opens Listen & Write. Errors surface only as a toast/popup.
+   */
+  async triggerBackgroundListeningPrep(videoId, sessionEpoch, cues = []) {
+    if (!videoId || this._listeningPrepTriggered) return;
+    const videoLang = this.subtitleManager?.primaryTrack?.languageCode ||
+      (Array.isArray(this.videoMetadata?.captionTracks) && this.videoMetadata.captionTracks[0]?.languageCode);
+    if (!this.shouldAutoPrepareListening(videoLang)) return;
+    if (!cues || !cues.length) return;
+    this._listeningPrepTriggered = true;
+    const prepPromise = (async () => {
+      try {
+        const exercise = await this.listeningPractice.selectWindow({
+          videoId,
+          sessionEpoch,
+          videoTitle: this.videoMetadata?.title || '',
+          languageCode: videoLang || '',
+          cues,
+          duration: this.getEffectiveDuration()
+        });
+        if (!this.videoController.isSessionValid(videoId, sessionEpoch)) return null;
+        this._preparedListeningExercise = { ...exercise, videoId, sessionEpoch };
+        this.log(`[Listening] Background-prepared clip ${exercise.start.toFixed(1)}-${exercise.end.toFixed(1)}s for ${videoId}.`);
+        return this._preparedListeningExercise;
+      } catch (err) {
+        if (!this.videoController.isSessionValid(videoId, sessionEpoch)) return null;
+        this.log(`[Listening] Background prep failed for ${videoId}: ${err.message}`);
+        this.uiManager.showListeningErrorToast(err?.message || 'Listening practice preparation failed.');
+        return null;
+      } finally {
+        if (this._listeningPrepPromise?.promise === prepPromise) {
+          this._listeningPrepPromise = null;
+        }
+      }
+    })();
+    this._listeningPrepPromise = { videoId, sessionEpoch, promise: prepPromise };
+    return prepPromise;
   }
 
   /**
@@ -928,8 +1114,15 @@ export class YouTubeLearningAssistantApp {
    * 5. Ask Gemini to analyze subtitles and identify useful vocabulary.
    * 6. Receive generated vocabulary and display in the interface.
    */
-  async prepareVideoVocabulary(videoId, sessionEpoch = this.sessionEpoch, inputArg = '') {
+  async prepareVideoVocabulary(videoId, sessionEpoch = this.sessionEpoch, inputArg = '', { isBackground = false } = {}) {
     if (!videoId) return;
+
+    const reportVocabError = (state, msg) => {
+      this.uiManager.setVocabularyStatus(state, msg);
+      if (isBackground && state === 'error') {
+        this.uiManager.showVocabularyErrorToast(msg);
+      }
+    };
 
     if (this._inFlightVocabVideoId === videoId && this._inFlightVocabEpoch === sessionEpoch && !Array.isArray(inputArg)) {
       this.log(`[Vocabulary] Preparation already in flight for ${videoId} at epoch ${sessionEpoch}.`);
@@ -1004,30 +1197,30 @@ export class YouTubeLearningAssistantApp {
 
         if (!subtitleText || !subtitleText.trim()) {
           if (subResponse && subResponse.ok) {
-            this.uiManager.setVocabularyStatus('error', 'The downloaded subtitle file is empty or contains no valid text.');
+            reportVocabError('error', 'The downloaded subtitle file is empty or contains no valid text.');
             return;
           }
           const code = subResponse?.code;
           const detail = subResponse?.error || 'Failed to download subtitles.';
           if (code === 'NO_SUBTITLES' || subResponse?.status === 404) {
-            this.uiManager.setVocabularyStatus('unavailable', 'This video has no available subtitles. Subtitles are required to prepare vocabulary.');
+            reportVocabError('unavailable', 'This video has no available subtitles. Subtitles are required to prepare vocabulary.');
             return;
           }
           if (code === 'LOCAL_SERVER_OFFLINE' || subResponse?.isServerOffline) {
-            this.uiManager.setVocabularyStatus('error', 'Local subtitle server is not reachable on port 8765. Start the server (npm run server) to enable yt-dlp subtitle download.');
+            reportVocabError('error', 'Local subtitle server is not reachable on port 8765. Start the server (npm run server) to enable yt-dlp subtitle download.');
             return;
           }
           if (code === 'EMPTY_SUBTITLES' || subResponse?.status === 422) {
-            this.uiManager.setVocabularyStatus('error', 'The downloaded subtitle file is empty or invalid.');
+            reportVocabError('error', 'The downloaded subtitle file is empty or invalid.');
             return;
           }
-          this.uiManager.setVocabularyStatus('error', `Failed to retrieve subtitles with yt-dlp: ${detail}`);
+          reportVocabError('error', `Failed to retrieve subtitles with yt-dlp: ${detail}`);
           return;
         }
       }
 
       if (!subtitleText || !subtitleText.trim()) {
-        this.uiManager.setVocabularyStatus('error', 'The downloaded subtitle file is empty or contains no valid text.');
+        reportVocabError('error', 'The downloaded subtitle file is empty or contains no valid text.');
         return;
       }
 
@@ -1056,14 +1249,14 @@ export class YouTubeLearningAssistantApp {
         const code = aiResponse?.code;
 
         if (code === 'MISSING_API_KEY') {
-          this.uiManager.setVocabularyStatus('error', 'Please configure your Google Gemini API key in Settings (⚙️).');
+          reportVocabError('error', 'Please configure your Google Gemini API key in Settings (⚙️).');
           return;
         }
         if (status === 429 || code === 'RATE_LIMITED' || /(?:429|rate.?limit)/i.test(errorMsg)) {
-          this.uiManager.setVocabularyStatus('error', 'Gemini is temporarily rate-limited (HTTP 429). Please wait a moment and retry.');
+          reportVocabError('error', 'Gemini is temporarily rate-limited (HTTP 429). Please wait a moment and retry.');
           return;
         }
-        this.uiManager.setVocabularyStatus('error', `Gemini API request failed: ${errorMsg}`);
+        reportVocabError('error', `Gemini API request failed: ${errorMsg}`);
         return;
       }
 
@@ -1071,7 +1264,7 @@ export class YouTubeLearningAssistantApp {
       try {
         words = parseVocabularyResponse(aiResponse.data);
       } catch (err) {
-        this.uiManager.setVocabularyStatus('error', 'Gemini returned malformed or unexpected data.');
+        reportVocabError('error', 'Gemini returned malformed or unexpected data.');
         return;
       }
 
@@ -1080,13 +1273,26 @@ export class YouTubeLearningAssistantApp {
         return;
       }
 
+      // Attach video timestamps from cues so each vocabulary card can play audio right from the video.
+      const timestampPool = cues.length > 0
+        ? cues
+        : (this.subtitleManager?.primaryCues?.length > 0 ? this.subtitleManager.primaryCues : (this.lastSubtitleResult?.primaryCues || []));
+      if (Array.isArray(timestampPool) && timestampPool.length > 0) {
+        words = words.map((item) => ({
+          ...item,
+          timestamp: typeof item.timestamp === 'number' && !isNaN(item.timestamp)
+            ? item.timestamp
+            : this.findWordTimestampInCues(item.word, item.example, timestampPool)
+        }));
+      }
+
       this.vocabulary = words;
       this.uiManager.setVocabulary(words);
       this.log(`[Vocabulary] Successfully prepared ${words.length} vocabulary items with Gemini.`);
     } catch (err) {
       if (!this.videoController.isSessionValid(videoId, sessionEpoch)) return;
       this.log(`[Vocabulary] Preparation pipeline failed: ${err.message}`);
-      this.uiManager.setVocabularyStatus('error', `Vocabulary preparation failed: ${err.message}`);
+      reportVocabError('error', `Vocabulary preparation failed: ${err.message}`);
     } finally {
       if (this._inFlightVocabVideoId === videoId && this._inFlightVocabEpoch === sessionEpoch) {
         this._inFlightVocabVideoId = null;
@@ -1096,15 +1302,7 @@ export class YouTubeLearningAssistantApp {
   }
 
   handleContinueFromVocabulary() {
-    if (!this.vocabularyPrepGate) {
-      this.uiManager.closeOverlay();
-      return;
-    }
-    this.vocabularyPrepGate = false;
     this.uiManager.closeOverlay();
-    this.uiManager.setVocabularyPrepGate(false);
-    this.uiManager.setStatus('Ready', 'ready');
-    this.videoController.setPlaybackGate(false);
     this.videoController.resume();
   }
 
@@ -1281,7 +1479,8 @@ export class YouTubeLearningAssistantApp {
               }
               this.lastSubtitleResult = result;
               this.log(`[Captions] Late transcript extraction succeeded for ${videoId}: ${primaryCues.length} cue(s).`);
-              if (this.vocabularyPrepGate && this.vocabulary.length === 0) await this.prepareVideoVocabulary(videoId, sessionEpoch, primaryCues);
+              this.triggerBackgroundVocabPrep(videoId, sessionEpoch, primaryCues);
+              this.triggerBackgroundListeningPrep(videoId, sessionEpoch, primaryCues);
               if (!this.videoController.isSessionValid(videoId, sessionEpoch)) {
                 this._lateCaptionRetrySessions.delete(retryKey);
                 return;
@@ -1626,7 +1825,7 @@ export class YouTubeLearningAssistantApp {
     this.videoController.resume();
   }
 
-  async handleStartListeningPractice() {
+  async handleStartListeningPractice({ forceNew = false } = {}) {
     const videoId = this.currentVideoId;
     const sessionEpoch = this.sessionEpoch;
     if (!videoId) return;
@@ -1643,8 +1842,37 @@ export class YouTubeLearningAssistantApp {
     this.videoController.cancelRangePlayback();
     this.videoController.pause();
     this.isActivityActive = true;
+
+    if (forceNew) {
+      this._preparedListeningExercise = null;
+    }
+
+    // Use a background-prepared or previously prepared exercise when available so prep runs only once.
+    const prepared = !forceNew && this._preparedListeningExercise;
+    if (prepared && prepared.videoId === videoId && prepared.sessionEpoch === sessionEpoch) {
+      this.uiManager.setStatus('Listening practice ready', 'ready');
+      this.uiManager.showListeningPractice({ exercise: prepared });
+      this.log(`[Listening] Using pre-prepared clip ${prepared.start.toFixed(1)}-${prepared.end.toFixed(1)}s.`);
+      return;
+    }
+
     this.uiManager.setStatus('Choosing listening clip...', 'preparing');
     this.uiManager.showListeningPractice({ isSelecting: true });
+
+    // If background prep is currently in flight for this video, wait for it instead of duplicating the AI call.
+    if (!forceNew && this._listeningPrepPromise &&
+      this._listeningPrepPromise.videoId === videoId &&
+      this._listeningPrepPromise.sessionEpoch === sessionEpoch) {
+      this.log(`[Listening] Waiting for in-flight background prep for ${videoId}...`);
+      const inFlightExercise = await this._listeningPrepPromise.promise;
+      if (!isCurrent()) return;
+      if (inFlightExercise) {
+        this.uiManager.setStatus('Listening practice ready', 'ready');
+        this.uiManager.showListeningPractice({ exercise: inFlightExercise });
+        return;
+      }
+    }
+
     this.log(`[Listening] Starting AI passage selection for ${videoId} (epoch ${sessionEpoch}).`);
 
     try {
@@ -1670,9 +1898,11 @@ export class YouTubeLearningAssistantApp {
       });
       if (!isCurrent()) return;
 
+      this._listeningPrepTriggered = true;
+      this._preparedListeningExercise = { ...exercise, videoId, sessionEpoch };
       this.log(`[Listening] AI selected ${exercise.start.toFixed(1)}-${exercise.end.toFixed(1)}s (${exercise.languageCode || 'unknown'}), ${cues.length} transcript cues.`);
       this.uiManager.setStatus('Listening practice ready', 'ready');
-      this.uiManager.showListeningPractice({ exercise });
+      this.uiManager.showListeningPractice({ exercise: this._preparedListeningExercise });
     } catch (err) {
       if (!isCurrent()) return;
       this.log(`[Listening] Passage selection failed for ${videoId}: ${err?.message || String(err)}`);
@@ -1689,9 +1919,150 @@ export class YouTubeLearningAssistantApp {
     return this.videoController.playRange(exercise.start, exercise.end);
   }
 
+  handleResumeOrPlayListeningWindow(exercise) {
+    if (!exercise || this.uiManager.activePanel !== 'listening-practice') {
+      return Promise.reject(new Error('Open listening practice again to play this clip.'));
+    }
+    this.log(`[Listening] Resuming/playing audio window ${Number(exercise.start).toFixed(1)}-${Number(exercise.end).toFixed(1)}s.`);
+    return this.videoController.playRange(exercise.start, exercise.end, { resumeFromCurrent: true });
+  }
+
+  handlePauseListeningPlayback() {
+    this.videoController.pause();
+  }
+
   handleStopListeningPlayback() {
     this.videoController.cancelRangePlayback();
     this.videoController.pause();
+  }
+
+  handleToggleHideVideo() {
+    this._videoHidden = !this._videoHidden;
+    const video =
+      this.videoController?.videoElement ||
+      document.querySelector('video.html5-main-video') ||
+      document.querySelector('video');
+    const player =
+      document.getElementById('movie_player') ||
+      document.querySelector('.html5-video-player') ||
+      video?.parentElement ||
+      video;
+
+    if (video) {
+      video.style.opacity = this._videoHidden ? '0' : '';
+    }
+
+    if (player) {
+      if (this._videoHidden) {
+        if (!document.getElementById('yt-learn-video-cover')) {
+          const cover = document.createElement('div');
+          cover.id = 'yt-learn-video-cover';
+          cover.textContent = '🙈 Video hidden — audio still playing. Click or Alt+H to show.';
+          Object.assign(cover.style, {
+            position: 'absolute',
+            inset: '0',
+            background: '#0b1120',
+            color: '#f8fafc',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            fontFamily: 'var(--yt-learn-font)',
+            fontSize: '15px',
+            zIndex: '2147483647',
+            cursor: 'pointer',
+            textAlign: 'center',
+            padding: '20px',
+            boxSizing: 'border-box'
+          });
+          try {
+            if (typeof getComputedStyle === 'function' && getComputedStyle(player).position === 'static') {
+              player.style.position = 'relative';
+            }
+          } catch { }
+          player.appendChild(cover);
+          cover.addEventListener('click', () => this.handleToggleHideVideo());
+        }
+      } else {
+        const cover = document.getElementById('yt-learn-video-cover');
+        cover?.remove();
+      }
+    }
+
+    this.uiManager.setVideoHidden?.(this._videoHidden);
+    this.uiManager.setStatus(
+      this._videoHidden ? 'Video hidden — audio only (Alt+H)' : 'Video shown',
+      'ready'
+    );
+    this.log(`[Listening] Video ${this._videoHidden ? 'hidden' : 'shown'}.`);
+  }
+
+  adjustListeningTime(delta) {
+    this.videoController.cancelRangePlayback();
+    const video = this.videoController.videoElement;
+    if (!video) return;
+    const next = Math.max(0, video.currentTime + delta);
+    video.currentTime = next;
+    try { this.videoController.lastProcessedBucket = -1; } catch { }
+    this.log(`[Listening] Seeked to ${next.toFixed(1)}s.`);
+  }
+
+  handleListeningForward() {
+    this.adjustListeningTime(5);
+  }
+
+  handleListeningRewind() {
+    this.adjustListeningTime(-5);
+  }
+
+  async handleExplainWord(word) {
+    if (!word) return;
+    this.uiManager.setStatus('Explaining word...', 'preparing');
+    try {
+      const videoTitle = this.videoMetadata?.title || '';
+      const promptSpec = {
+        systemPrompt: `You are an expert language teacher. Explain a single word that appeared in a video. Provide: translation (clear definition), contextualMeaning (meaning in this video's context), components (if it is a compound word, break it down and explain each part, e.g. "Krankenhaus: kranken (sick) + Haus (house)", otherwise leave empty), example (a short example sentence), and exampleTranslation (the English translation of the example sentence). Return valid JSON matching the schema.`,
+        userPrompt: `Word: ${word}\nVideo: ${videoTitle}\nReturn a JSON object with fields: word, translation, contextualMeaning, components, example, exampleTranslation.`,
+        schema: {
+          type: 'OBJECT',
+          properties: {
+            word: { type: 'STRING' },
+            translation: { type: 'STRING' },
+            contextualMeaning: { type: 'STRING' },
+            components: { type: 'STRING' },
+            example: { type: 'STRING' },
+            exampleTranslation: { type: 'STRING' }
+          },
+          required: ['word', 'translation', 'contextualMeaning']
+        }
+      };
+      const res = await this.requestHandler('AI_EXPLAIN_SINGLE_WORD', {
+        videoId: this.currentVideoId,
+        sessionEpoch: this.sessionEpoch,
+        word,
+        videoTitle,
+        promptSpec
+      });
+      if (res && res.ok && res.data) {
+        const cuesPool =
+          (this.subtitleManager?.primaryCues?.length > 0 && this.subtitleManager.primaryCues) ||
+          (this.lastSubtitleResult?.primaryCues?.length > 0 && this.lastSubtitleResult.primaryCues) ||
+          (this.subtitleManager?.cues?.length > 0 && this.subtitleManager.cues) ||
+          [];
+        const activeRange = this._preparedListeningExercise
+          ? { start: this._preparedListeningExercise.start, end: this._preparedListeningExercise.end }
+          : null;
+        const timestamp = this.findWordTimestampInCues(word, res.data.example || '', cuesPool, activeRange);
+        this.uiManager.showWordTeachingPopup({ ...res.data, timestamp });
+      } else {
+        this.uiManager.showListeningErrorToast(res?.error || 'Could not explain this word.');
+      }
+    } catch (err) {
+      this.uiManager.showListeningErrorToast(err?.message || 'Could not explain this word.');
+    } finally {
+      this.uiManager.setStatus('Active', 'ready');
+    }
   }
 
   async handleEvaluateListeningAnswer(exercise, userAnswer) {
@@ -1700,18 +2071,11 @@ export class YouTubeLearningAssistantApp {
     if (!videoId || this.uiManager.activePanel !== 'listening-practice') {
       throw new Error('This listening exercise is no longer active. Please choose a new clip.');
     }
-    this.log(`[Listening] Sending transcription for AI grading at ${Number(exercise?.start || 0).toFixed(1)}s.`);
-    const evaluation = await this.listeningPractice.evaluateAnswer({
-      videoId,
-      sessionEpoch,
-      videoTitle: this.videoMetadata?.title || '',
-      exercise,
-      userAnswer
-    });
+    const evaluation = this.listeningPractice.gradeAnswer(exercise, userAnswer);
     if (!this.videoController.isSessionValid(videoId, sessionEpoch) || this.uiManager.activePanel !== 'listening-practice') {
       throw new Error('The video changed before grading finished. Choose a new listening clip.');
     }
-    this.log(`[Listening] AI grading complete: score=${evaluation.score}%.`);
+    this.log(`[Listening] Local grade: ${evaluation.correctCount}/${evaluation.total}.`);
     return evaluation;
   }
 

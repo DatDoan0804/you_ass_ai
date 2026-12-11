@@ -192,12 +192,12 @@ async function handleMessage(message, tabId) {
     case 'AI_GENERATE_ACTIVITY':
     case 'AI_EVALUATE_ANSWER':
     case 'AI_SELECT_LISTENING_WINDOW':
-    case 'AI_EVALUATE_LISTENING_ANSWER':
     case 'AI_EXPLAIN_CONCEPT':
     case 'AI_TUTOR_FOLLOW_UP':
     case 'AI_SYNTHESIZE_MILESTONE_TITLE':
     case 'AI_GENERATE_VIDEO_VOCABULARY':
-    case 'AI_PLAN_BREAKPOINTS_AND_ACTIVITIES': {
+    case 'AI_PLAN_BREAKPOINTS_AND_ACTIVITIES':
+    case 'AI_EXPLAIN_SINGLE_WORD': {
       return executeAiRequest(tabId, action, payload);
     }
 

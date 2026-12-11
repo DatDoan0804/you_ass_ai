@@ -4,7 +4,7 @@
  * keyboard arrow key navigation (Left/Right) and on-screen controls.
  */
 
-import { html, useSafeState, useSafeEffect } from './render-helper.js';
+import { html, useSafeState, useSafeEffect, useSafeRef } from './render-helper.js';
 
 function formatTimestamp(seconds) {
   if (typeof seconds !== 'number' || isNaN(seconds)) return '0:00';
@@ -22,7 +22,8 @@ export function VocabularyDrawer({
   onClose = () => { },
   onRetry = () => { },
   onContinue = () => { },
-  onSeekToTimestamp = () => { }
+  onSeekToTimestamp = () => { },
+  onPlayWordAudio = () => { }
 }) {
   const [currentIndex, setCurrentIndex] = useSafeState(0);
 
@@ -50,47 +51,15 @@ export function VocabularyDrawer({
           : typeof item.context === 'string'
             ? item.context.trim()
             : '',
+      exampleTranslation:
+        typeof item.exampleTranslation === 'string' ? item.exampleTranslation.trim() : '',
+      components:
+        typeof item.components === 'string' ? item.components.trim() : '',
       timestamp: typeof item.timestamp === 'number' ? item.timestamp : null
     }));
 
   const totalWords = cleanWords.length;
-
-  // Keyboard navigation: Left and Right arrows
-  useSafeEffect(() => {
-    if (totalWords <= 1) return;
-
-    const handleKeyDown = (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-
-      // Don't intercept if user is typing in an input/textarea/select or contenteditable
-      if (
-        e.target &&
-        (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable)
-      ) {
-        return;
-      }
-
-      // Focus the card only for a navigation key, then keep the key from reaching YouTube.
-      const cardEl = document.querySelector('.yt-learn-vocab-card');
-      if (cardEl && !cardEl.contains(document.activeElement)) {
-        cardEl.focus({ preventScroll: true });
-      }
-
-      e.preventDefault();
-      e.stopImmediatePropagation();
-
-      if (e.key === 'ArrowLeft') {
-        setCurrentIndex((prev) => Math.max(0, prev - 1));
-      } else if (e.key === 'ArrowRight') {
-        setCurrentIndex((prev) => Math.min(totalWords - 1, prev + 1));
-      }
-    };
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', handleKeyDown, true);
-      return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }
-  }, [totalWords]);
+  const handlersRef = useSafeRef({});
 
   // Keep index within bounds if word list changes
   const activeIndex = Math.min(Math.max(0, currentIndex), Math.max(0, totalWords - 1));
@@ -103,8 +72,67 @@ export function VocabularyDrawer({
 
   const handleNext = (e) => {
     if (e && e.stopPropagation) e.stopPropagation();
+    if (activeIndex >= totalWords - 1) {
+      // End of deck: toggle the panel off instead of lingering on the last card.
+      onClose();
+      return;
+    }
     setCurrentIndex((prev) => Math.min(totalWords - 1, prev + 1));
   };
+
+  const playWordAudio = (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (currentWord && typeof currentWord.timestamp === 'number' && !isNaN(currentWord.timestamp)) {
+      onPlayWordAudio(currentWord.timestamp);
+    }
+  };
+
+  handlersRef.current = { handlePrev, handleNext, playWordAudio, totalWords };
+
+  // Keyboard navigation: Left/Right arrows + Alt+W for word audio
+  useSafeEffect(() => {
+    if (totalWords < 1) return;
+
+    const handleKeyDown = (e) => {
+      // Don't intercept if user is typing in an input/textarea/select or contenteditable
+      if (
+        e.target &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handlersRef.current.playWordAudio();
+        return;
+      }
+
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+      // Focus the card only for a navigation key, then keep the key from reaching YouTube.
+      const cardEl = document.querySelector('.yt-learn-vocab-card');
+      if (cardEl && !cardEl.contains(document.activeElement)) {
+        cardEl.focus({ preventScroll: true });
+      }
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      if (e.key === 'ArrowLeft') {
+        handlersRef.current.handlePrev();
+      } else if (e.key === 'ArrowRight') {
+        handlersRef.current.handleNext();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleKeyDown, true);
+      return () => window.removeEventListener('keydown', handleKeyDown, true);
+    }
+  }, [totalWords]);
 
   // Status / Empty states
   let content = null;
@@ -184,6 +212,7 @@ export function VocabularyDrawer({
     // Single-card view with Carousel & Arrow navigation
     const progressPct = ((activeIndex + 1) / totalWords) * 100;
     const meaning = currentWord.translation || currentWord.meaning;
+    const hasAudio = currentWord && typeof currentWord.timestamp === 'number' && !isNaN(currentWord.timestamp);
 
     content = html`
       <div class="yt-learn-vocab-study">
@@ -198,6 +227,18 @@ export function VocabularyDrawer({
         <div class="yt-learn-vocab-flashcard">
           <div class="yt-learn-vocab-card-kicker">KEY VOCABULARY</div>
           <div class="yt-learn-vocab-card-word">${currentWord.word}</div>
+          ${hasAudio
+        ? html`
+                <button
+                  class="yt-learn-btn-icon yt-learn-vocab-audio-btn"
+                  type="button"
+                  title="Play this word's audio from the video (Alt+W)"
+                  onClick=${playWordAudio}
+                >
+                  🔊
+                </button>
+              `
+        : ''}
 
           ${meaning
         ? html`
@@ -211,11 +252,21 @@ export function VocabularyDrawer({
                   ${currentWord.example
             ? html`<blockquote>"${currentWord.example}"</blockquote>`
             : ''}
+                  ${currentWord.exampleTranslation
+            ? html`<div class="yt-learn-vocab-example-translation">
+                        <strong>Example (English):</strong> ${currentWord.exampleTranslation}
+                      </div>`
+            : ''}
+                  ${currentWord.components
+            ? html`<div class="yt-learn-vocab-components">
+                        <strong>Breakdown:</strong> ${currentWord.components}
+                      </div>`
+            : ''}
                 </div>
               `
         : ''}
 
-          ${currentWord.timestamp !== null && !isNaN(currentWord.timestamp)
+          ${hasAudio
         ? html`
                 <button
                   class="yt-learn-btn yt-learn-btn-secondary yt-learn-timestamp-btn"
@@ -246,10 +297,9 @@ export function VocabularyDrawer({
             class="yt-learn-btn yt-learn-btn-primary"
             id="yt-learn-vocab-next"
             type="button"
-            disabled=${activeIndex === totalWords - 1}
             onClick=${handleNext}
           >
-            Next ▶
+            ${activeIndex === totalWords - 1 ? 'Done ✕' : 'Next ▶'}
           </button>
         </div>
       </div>
@@ -283,9 +333,9 @@ export function VocabularyDrawer({
                   id="yt-learn-vocab-close"
                   aria-label="Close"
                   onClick=${(e) => {
-          if (e && e.stopPropagation) e.stopPropagation();
-          onClose();
-        }}
+            if (e && e.stopPropagation) e.stopPropagation();
+            onClose();
+          }}
                 >
                   ✕
                 </button>
